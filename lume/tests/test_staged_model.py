@@ -111,7 +111,7 @@ class BeamSourceTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn)
                 location.create_dataset(key, data=value)
             else:
                 location.attrs[key] = value
-        
+
         # Store PMD variable metadata
         if self._pmd_variables:
             pmd_group = location.create_group("pmd_metadata")
@@ -129,7 +129,7 @@ class BeamSourceTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn)
         if isinstance(location, (str, Path)):
             with h5py.File(location, "r") as group:
                 return cls.from_archive(group)
-        
+
         # Restore state from attrs and datasets
         state = {}
         for key in location.attrs.keys():
@@ -138,7 +138,7 @@ class BeamSourceTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn)
         for key in location.keys():
             if key != "pmd_metadata":
                 state[key] = location[key][()]
-        
+
         # Restore PMD variables
         pmd_variables = {}
         pmd_values = {}
@@ -146,28 +146,30 @@ class BeamSourceTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn)
             pmd_meta_group = location["pmd_metadata"]
             for escaped_pmd_name in pmd_meta_group.keys():
                 # Unescape HDF5 path separators
-                pmd_name = escaped_pmd_name.replace("%2E", ".").replace("%2F", "/").replace("%25", "%")
+                pmd_name = (
+                    escaped_pmd_name.replace("%2E", ".")
+                    .replace("%2F", "/")
+                    .replace("%25", "%")
+                )
                 pmd_meta = pmd_meta_group[escaped_pmd_name]
-                class_name = pmd_meta.attrs["class_name"]
                 metadata_json = pmd_meta.attrs["metadata"]
                 metadata = json.loads(metadata_json)
-                
+
                 # Convert dtype string back to numpy dtype
                 if "dtype" in metadata and isinstance(metadata["dtype"], str):
                     metadata["dtype"] = np.dtype(metadata["dtype"])
-                
+
                 # Recreate the PMD variable from metadata
                 # For test purposes, use _TestPMDVariable
                 pmd_var = _TestPMDVariable(**metadata)
                 pmd_variables[pmd_name] = pmd_var
                 if pmd_name in state:
                     pmd_values[pmd_name] = state.pop(pmd_name)
-        
+
         instance = cls(pmd_variables=pmd_variables, pmd_values=pmd_values)
         instance._state.update(state)
         instance._initial_state = instance._state.copy()
         return instance
-
 
 
 class BeamTransportTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
@@ -236,7 +238,7 @@ class BeamTransportTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMix
                 location.create_dataset(key, data=value)
             else:
                 location.attrs[key] = value
-        
+
         # Store PMD variable metadata
         if self._pmd_variables:
             pmd_group = location.create_group("pmd_metadata")
@@ -250,11 +252,13 @@ class BeamTransportTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMix
                 pmd_meta.attrs["metadata"] = pmd_var.model_dump_json()
 
     @classmethod
-    def from_archive(cls, location: str | Path | h5py.Group) -> "BeamTransportTestModel":
+    def from_archive(
+        cls, location: str | Path | h5py.Group
+    ) -> "BeamTransportTestModel":
         if isinstance(location, (str, Path)):
             with h5py.File(location, "r") as group:
                 return cls.from_archive(group)
-        
+
         # Restore state from attrs and datasets
         state = {}
         for key in location.attrs.keys():
@@ -263,7 +267,7 @@ class BeamTransportTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMix
         for key in location.keys():
             if key != "pmd_metadata":
                 state[key] = location[key][()]
-        
+
         # Restore PMD variables
         pmd_variables = {}
         pmd_values = {}
@@ -271,28 +275,30 @@ class BeamTransportTestModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMix
             pmd_meta_group = location["pmd_metadata"]
             for escaped_pmd_name in pmd_meta_group.keys():
                 # Unescape HDF5 path separators
-                pmd_name = escaped_pmd_name.replace("%2E", ".").replace("%2F", "/").replace("%25", "%")
+                pmd_name = (
+                    escaped_pmd_name.replace("%2E", ".")
+                    .replace("%2F", "/")
+                    .replace("%25", "%")
+                )
                 pmd_meta = pmd_meta_group[escaped_pmd_name]
-                class_name = pmd_meta.attrs["class_name"]
                 metadata_json = pmd_meta.attrs["metadata"]
                 metadata = json.loads(metadata_json)
-                
+
                 # Convert dtype string back to numpy dtype
                 if "dtype" in metadata and isinstance(metadata["dtype"], str):
                     metadata["dtype"] = np.dtype(metadata["dtype"])
-                
+
                 # Recreate the PMD variable from metadata
                 # For test purposes, use _TestPMDVariable
                 pmd_var = _TestPMDVariable(**metadata)
                 pmd_variables[pmd_name] = pmd_var
                 if pmd_name in state:
                     pmd_values[pmd_name] = state.pop(pmd_name)
-        
+
         instance = cls(pmd_variables=pmd_variables, pmd_values=pmd_values)
         instance._state.update(state)
         instance._initial_state = instance._state.copy()
         return instance
-
 
 
 class ArchivedBeamModel(BeamSourceTestModel):
@@ -1428,7 +1434,7 @@ def test_staged_model_pmd_metadata_refreshes_after_evaluation(monkeypatch) -> No
 
 def test_staged_model_pmd_variables_archived_and_restored(tmp_path) -> None:
     """Test that PMD variables are properly archived and restored.
-    
+
     This test creates a staged model with models that have PMD variables,
     verifies they are correctly saved to the archive, and that they are
     recalculated after restoration.
@@ -1448,9 +1454,9 @@ def test_staged_model_pmd_variables_archived_and_restored(tmp_path) -> None:
 
     # Get all values including PMD variables before archiving
     all_vars = list(staged.supported_variables.keys())
-    pmd_vars = [k for k in all_vars if k.startswith('pmd:')]
+    pmd_vars = [k for k in all_vars if k.startswith("pmd:")]
     values_before = staged.get(all_vars)
-    
+
     # Verify we have PMD variables
     assert pmd_vars, "Test should have PMD variables to archive"
     assert "pmd:beta_x" in pmd_vars, "Should have pmd:beta_x concatenated variable"
@@ -1463,20 +1469,24 @@ def test_staged_model_pmd_variables_archived_and_restored(tmp_path) -> None:
     with h5py.File(path, "r") as f:
         assert "model_0" in f, "First model should be archived"
         assert "model_1" in f, "Second model should be archived"
-        
+
         # PMD variables should be archived when present
         assert "pmd_variables" in f, "PMD variables group should be archived"
         pmd_group = f["pmd_variables"]
-        
+
         # Check that archived values match originals
         for pmd_var in pmd_vars:
             # Variable names are escaped in archive
-            escaped_name = pmd_var.replace("%", "%25").replace("/", "%2F").replace(".", "%2E")
-            assert escaped_name in pmd_group, f"PMD variable {pmd_var} should be archived"
-            
+            escaped_name = (
+                pmd_var.replace("%", "%25").replace("/", "%2F").replace(".", "%2E")
+            )
+            assert escaped_name in pmd_group, (
+                f"PMD variable {pmd_var} should be archived"
+            )
+
             archived_value = pmd_group[escaped_name]["value"][()]
             original_value = values_before[pmd_var]
-            
+
             if isinstance(original_value, np.ndarray):
                 np.testing.assert_array_equal(archived_value, original_value)
             else:
@@ -1502,16 +1512,13 @@ def test_staged_model_pmd_variables_archived_and_restored(tmp_path) -> None:
                 err_msg=f"PMD variable {var_name} not recalculated correctly",
             )
         else:
-            assert (
-                values_before[var_name] == values_after[var_name]
-            ), f"PMD variable {var_name} not recalculated correctly"
-    
+            assert values_before[var_name] == values_after[var_name], (
+                f"PMD variable {var_name} not recalculated correctly"
+            )
+
     # Verify regular variables are also preserved
-    regular_vars = [k for k in all_vars if not k.startswith('pmd:')]
+    regular_vars = [k for k in all_vars if not k.startswith("pmd:")]
     for var_name in regular_vars:
-        assert (
-            values_before[var_name] == values_after[var_name]
-        ), f"Regular variable {var_name} not preserved in archive round-trip"
-
-
-
+        assert values_before[var_name] == values_after[var_name], (
+            f"Regular variable {var_name} not preserved in archive round-trip"
+        )
