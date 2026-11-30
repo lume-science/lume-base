@@ -550,9 +550,12 @@ def test_staged_model_raises_when_last_model_lacks_final_particles() -> None:
     ):
         _ = model.final_particles
 
+
 def test_staged_model_rejects_empty_models() -> None:
     with pytest.raises(ValueError, match="at least one model"):
         StagedModel([])
+
+
 def test_archived_beam_model_preserves_scalar_variable_type(tmp_path):
     """Test that ArchivedBeamModel preserves complete ScalarVariable information during archive/restore."""
 
