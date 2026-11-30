@@ -390,6 +390,51 @@ def _get_pmd_values(
     return values
 
 
+def _archive_pmd_variables(
+    group: h5py.Group,
+    staged_pmd_variables: dict[str, PMDVariable],
+    values: dict[str, Any],
+) -> None:
+    """Archive staged PMD variable metadata and values.
+
+    Stores each PMD variable's Pydantic model definition alongside its value,
+    enabling complete round-trip reconstruction.
+
+    Parameters
+    ----------
+    group : h5py.Group
+        HDF5 group to write variables into.
+    staged_pmd_variables : dict[str, PMDVariable]
+        Combined PMD variable objects with metadata.
+    values : dict[str, Any]
+        Variable names mapped to their current values.
+    """
+    for name, variable in staged_pmd_variables.items():
+        if name not in values:
+            continue
+        value = values[name]
+
+        # Escape HDF5 path separators
+        key = name.replace("%", "%25").replace("/", "%2F")
+        if key == ".":
+            key = "%2E"
+
+        var_group = group.create_group(key, track_order=True)
+
+        # Store variable metadata using Pydantic model_dump
+        var_group.attrs["variable_metadata"] = variable.model_dump_json()
+
+        # Store the value based on type
+        if isinstance(value, np.ndarray):
+            var_group.create_dataset("value", data=value, track_order=True)
+        elif isinstance(value, (bool, int, float, complex, np.number, np.bool_)):
+            var_group.create_dataset("value", data=value, track_order=True)
+        else:
+            raise TypeError(
+                f"PMD variable {name!r} has unsupported archive type {type(value).__name__}"
+            )
+
+
 class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
     """
     Composes multiple LUMEModel instances in sequence, passing final particles
@@ -607,10 +652,20 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
             with h5py.File(location, "w") as f:
                 self.to_archive(f)
         elif isinstance(location, h5py.Group):
+            # Archive individual models
             for i, model in enumerate(self.lume_model_instances):
                 model_group = location.create_group(f"model_{i}")
                 model.to_archive(model_group)
                 model_group.attrs["model_class"] = model.__class__.__name__
+
+            # Archive staged PMD variables
+            staged_pmd_variables, model_specific_keys = _build_pmd_metadata(
+                self.lume_model_instances, self._pmd_variable_names
+            )
+            if staged_pmd_variables:
+                pmd_values = self._get(list(staged_pmd_variables.keys()))
+                pmd_group = location.create_group("pmd_variables")
+                _archive_pmd_variables(pmd_group, staged_pmd_variables, pmd_values)
         else:
             raise TypeError("location must be a str, Path, or h5py.Group object.")
 
@@ -713,13 +768,21 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
 
         models = []
         for i in range(len(location)):
-            model_group = location[f"model_{i}"]
-            models.append(
-                cls._load_archived_model(
-                    model_group, model_group.attrs["model_class"], model_registry
+            if f"model_{i}" in location:
+                model_group = location[f"model_{i}"]
+                models.append(
+                    cls._load_archived_model(
+                        model_group, model_group.attrs["model_class"], model_registry
+                    )
                 )
-            )
-        return cls(models)
+        staged = cls(models)
+
+        # Note: PMD variables are read-only computed outputs derived from submodel values.
+        # They are automatically recalculated when submodels are restored, so explicit
+        # restoration is not needed. The archived PMD variables provide a snapshot for
+        # verification and audit purposes only.
+
+        return staged
 
     @classmethod
     def from_archive_paths(
