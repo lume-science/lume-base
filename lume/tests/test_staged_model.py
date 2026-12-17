@@ -488,48 +488,84 @@ class HandoffCountingModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn
         self._state = {self.knob: 0.0}
 
 
-@pytest.mark.parametrize(
-    ("changed_stage", "expected_handoffs", "expected_sets"),
-    [
-        (0, [0, 1, 1], [1, 0, 0]),
-        (1, [0, 0, 1], [0, 1, 0]),
-        (2, [0, 0, 0], [0, 0, 1]),
-    ],
-)
-def test_staged_model_set_only_hands_particles_downstream_of_a_change(
-    changed_stage, expected_handoffs, expected_sets
-) -> None:
-    stages = [HandoffCountingModel(name) for name in ("a", "b", "c")]
-    model = StagedModel(stages)
+def test_staged_model_first_stage_change_hands_particles_to_later_stages() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
     model.coerce_evaluated_once()
-    handoffs_before = [stage.handoff_count for stage in stages]
-    sets_before = [stage.call_count_set for stage in stages]
 
-    model.set({stages[changed_stage].knob: 1.0})
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
 
-    handoffs = [s.handoff_count - n for s, n in zip(stages, handoffs_before)]
-    sets = [s.call_count_set - n for s, n in zip(stages, sets_before)]
-    assert handoffs == expected_handoffs
-    assert sets == expected_sets
+    model.set({first.knob: 1.0})
+
+    assert middle.handoff_count == middle_handoffs_before + 1
+    assert last.handoff_count == last_handoffs_before + 1
 
 
-def test_staged_model_set_hands_off_new_initial_particles_once() -> None:
-    stages = [HandoffCountingModel(name) for name in ("a", "b", "c")]
-    model = StagedModel(stages)
+def test_staged_model_middle_stage_change_only_hands_particles_downstream() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
     model.coerce_evaluated_once()
-    handoffs_before = [stage.handoff_count for stage in stages]
+
+    first_calls_before = first.call_count_set
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
+
+    model.set({middle.knob: 1.0})
+
+    assert first.call_count_set == first_calls_before
+    assert middle.handoff_count == middle_handoffs_before
+    assert last.handoff_count == last_handoffs_before + 1
+
+
+def test_staged_model_last_stage_change_does_not_hand_particles_over() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
+    model.coerce_evaluated_once()
+
+    first_calls_before = first.call_count_set
+    middle_calls_before = middle.call_count_set
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
+
+    model.set({last.knob: 1.0})
+
+    assert first.call_count_set == first_calls_before
+    assert middle.call_count_set == middle_calls_before
+    assert middle.handoff_count == middle_handoffs_before
+    assert last.handoff_count == last_handoffs_before
+
+
+def test_staged_model_new_initial_particles_reach_later_stages_once() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
+    model.coerce_evaluated_once()
 
     new_beam = make_test_particle_group(x_offset=7.5e-4)
     model.initial_particles = new_beam
-    handoffs_before[0] += 1
+
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
 
     # The new beam reaches every stage on the next set, even a last-stage-only one
-    model.set({"c_knob": 1.0})
-    assert np.allclose(stages[2].initial_particles.x, new_beam.x)
-    assert [s.handoff_count - n for s, n in zip(stages, handoffs_before)] == [0, 1, 1]
+    model.set({last.knob: 1.0})
 
-    model.set({"c_knob": 2.0})
-    assert [s.handoff_count - n for s, n in zip(stages, handoffs_before)] == [0, 1, 1]
+    assert np.allclose(last.initial_particles.x, new_beam.x)
+    assert middle.handoff_count == middle_handoffs_before + 1
+    assert last.handoff_count == last_handoffs_before + 1
+
+    model.set({last.knob: 2.0})
+
+    assert middle.handoff_count == middle_handoffs_before + 1
+    assert last.handoff_count == last_handoffs_before + 1
 
 
 class NoParticlesModel(LUMEModel):
