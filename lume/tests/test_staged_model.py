@@ -428,7 +428,7 @@ def test_staged_model_only_updates_later_stage_when_requested() -> None:
     assert beam_transport.call_count_set == transport_calls_before + 1
 
 
-def test_staged_model_beam_always_propagates() -> None:
+def test_staged_model_keeps_propagated_beam_on_downstream_only_set() -> None:
     beam_source = BeamSourceTestModel()
     beam_transport = BeamTransportTestModel()
     model = StagedModel([beam_source, beam_transport])
@@ -437,9 +437,99 @@ def test_staged_model_beam_always_propagates() -> None:
     beam_source.initial_particles = new_beam
     model.set({"source_phase": 5.0})
 
-    # Even when only transport_scale changes, source final_particles propagate to transport
+    # When only transport_scale changes, transport keeps the beam it was handed earlier
     model.set({"transport_scale": 2.5})
     assert np.allclose(beam_transport.initial_particles.x, new_beam.x)
+
+
+class HandoffCountingModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
+    """Pass-through stage that counts particle handoffs and set calls."""
+
+    def __init__(self, name: str):
+        self.knob = f"{name}_knob"
+        self.handoff_count = 0
+        self.call_count_set = 0
+        self._variables = {
+            self.knob: ScalarVariable(
+                name=self.knob, default_value=0.0, read_only=False
+            ),
+        }
+        self._state = {self.knob: 0.0}
+        self._particles = make_test_particle_group()
+
+    @property
+    def supported_variables(self) -> dict[str, Variable]:
+        return self._variables
+
+    @property
+    def initial_particles(self) -> ParticleGroup:
+        return self._particles
+
+    @initial_particles.setter
+    def initial_particles(self, val: ParticleGroup) -> None:
+        self.handoff_count += 1
+        self._particles = val
+
+    @property
+    def final_particles(self) -> ParticleGroup:
+        return self._particles
+
+    def set(self, values: dict[str, Any]) -> None:
+        self.call_count_set += 1
+        super().set(values)
+
+    def _get(self, names: list[str]) -> dict[str, Any]:
+        return {name: self._state[name] for name in names}
+
+    def _set(self, values: dict[str, Any]) -> None:
+        self._state.update(values)
+
+    def reset(self) -> None:
+        self._state = {self.knob: 0.0}
+
+
+@pytest.mark.parametrize(
+    ("changed_stage", "expected_handoffs", "expected_sets"),
+    [
+        (0, [0, 1, 1], [1, 0, 0]),
+        (1, [0, 0, 1], [0, 1, 0]),
+        (2, [0, 0, 0], [0, 0, 1]),
+    ],
+)
+def test_staged_model_set_only_hands_particles_downstream_of_a_change(
+    changed_stage, expected_handoffs, expected_sets
+) -> None:
+    stages = [HandoffCountingModel(name) for name in ("a", "b", "c")]
+    model = StagedModel(stages)
+    model.coerce_evaluated_once()
+    handoffs_before = [stage.handoff_count for stage in stages]
+    sets_before = [stage.call_count_set for stage in stages]
+
+    model.set({stages[changed_stage].knob: 1.0})
+
+    handoffs = [s.handoff_count - n for s, n in zip(stages, handoffs_before)]
+    sets = [s.call_count_set - n for s, n in zip(stages, sets_before)]
+    assert handoffs == expected_handoffs
+    assert sets == expected_sets
+
+
+def test_staged_model_set_hands_off_new_initial_particles_once() -> None:
+    stages = [HandoffCountingModel(name) for name in ("a", "b", "c")]
+    model = StagedModel(stages)
+    model.coerce_evaluated_once()
+    handoffs_before = [stage.handoff_count for stage in stages]
+
+    new_beam = make_test_particle_group(x_offset=7.5e-4)
+    model.initial_particles = new_beam
+    handoffs_before[0] += 1
+
+    # The new beam reaches every stage on the next set, even a last-stage-only one
+    model.set({"c_knob": 1.0})
+    assert np.allclose(stages[2].initial_particles.x, new_beam.x)
+    assert [s.handoff_count - n for s, n in zip(stages, handoffs_before)] == [0, 1, 1]
+
+    model.set({"c_knob": 2.0})
+    assert [s.handoff_count - n for s, n in zip(stages, handoffs_before)] == [0, 1, 1]
 
 
 class NoParticlesModel(LUMEModel):

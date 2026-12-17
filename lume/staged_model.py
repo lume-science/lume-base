@@ -54,6 +54,8 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
         self._is_init = (
             False  # Flag to indicate if the model has been run start to end once
         )
+        # Flag to indicate that new initial particles have not reached later stages yet
+        self._initial_particles_changed = False
         self.validate_lume_model_instances(lume_model_instances)
         self.lume_model_instances = lume_model_instances
 
@@ -75,6 +77,8 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
 
             if isinstance(model, FinalParticlesMixIn):
                 incoming_particles = model.final_particles
+
+        self._initial_particles_changed = False
 
     @classmethod
     def validate_lume_model_instances(cls, models: list[LUMEModel]):
@@ -133,20 +137,21 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
             Variable names and values to set across the staged models.
         """
         self.coerce_evaluated_once()
-        incoming_particles = None
+        # A stage only needs new particles if something upstream of it changed
+        upstream_changed = self._initial_particles_changed
+        self._initial_particles_changed = False
         for i, model in enumerate(self.lume_model_instances):
             model_values = {
                 k: v for k, v in values.items() if k in model.supported_variables
             }
 
-            if i > 0 and incoming_particles is not None:
-                model.initial_particles = incoming_particles
+            if i > 0 and upstream_changed:
+                previous_model = self.lume_model_instances[i - 1]
+                model.initial_particles = previous_model.final_particles
 
             if model_values:
                 model.set(model_values)
-
-            if isinstance(model, FinalParticlesMixIn):
-                incoming_particles = model.final_particles
+                upstream_changed = True
 
     @property
     def initial_particles(self):
@@ -165,6 +170,7 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
                 "Cannot set initial_particles because the first model does not implement InitialParticlesMixIn."
             )
         first_model.initial_particles = value
+        self._initial_particles_changed = True
 
     @property
     def final_particles(self):
