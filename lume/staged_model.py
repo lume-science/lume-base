@@ -38,6 +38,9 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
     """
     Composes multiple LUMEModel instances in sequence, passing final particles
     from each stage as initial particles to the next.
+
+    Change stages through this model: a stage that is changed directly is not
+    propagated downstream until `run_start_to_end` is called.
     """
 
     def __init__(self, lume_model_instances: list[LUMEModel]):
