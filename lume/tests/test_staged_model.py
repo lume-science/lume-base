@@ -428,7 +428,7 @@ def test_staged_model_only_updates_later_stage_when_requested() -> None:
     assert beam_transport.call_count_set == transport_calls_before + 1
 
 
-def test_staged_model_beam_always_propagates() -> None:
+def test_staged_model_keeps_propagated_beam_on_downstream_only_set() -> None:
     beam_source = BeamSourceTestModel()
     beam_transport = BeamTransportTestModel()
     model = StagedModel([beam_source, beam_transport])
@@ -437,9 +437,108 @@ def test_staged_model_beam_always_propagates() -> None:
     beam_source.initial_particles = new_beam
     model.set({"source_phase": 5.0})
 
-    # Even when only transport_scale changes, source final_particles propagate to transport
+    # When only transport_scale changes, transport keeps the beam it was handed earlier
     model.set({"transport_scale": 2.5})
     assert np.allclose(beam_transport.initial_particles.x, new_beam.x)
+
+
+class HandoffCountingModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
+    """Pass-through stage that counts particle handoffs."""
+
+    def __init__(self, name: str):
+        self.knob = f"{name}_knob"
+        self.handoff_count = 0
+        self._variables = {
+            self.knob: ScalarVariable(
+                name=self.knob, default_value=0.0, read_only=False
+            ),
+        }
+        self._state = {self.knob: 0.0}
+        self._particles = make_test_particle_group()
+
+    @property
+    def supported_variables(self) -> dict[str, Variable]:
+        return self._variables
+
+    @property
+    def initial_particles(self) -> ParticleGroup:
+        return self._particles
+
+    @initial_particles.setter
+    def initial_particles(self, val: ParticleGroup) -> None:
+        self.handoff_count += 1
+        self._particles = val
+
+    @property
+    def final_particles(self) -> ParticleGroup:
+        return self._particles
+
+    def _get(self, names: list[str]) -> dict[str, Any]:
+        return {name: self._state[name] for name in names}
+
+    def _set(self, values: dict[str, Any]) -> None:
+        self._state.update(values)
+
+    def reset(self) -> None:
+        self._state = {self.knob: 0.0}
+
+
+def test_staged_model_middle_stage_change_only_hands_particles_downstream() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
+    model.coerce_evaluated_once()
+
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
+
+    model.set({middle.knob: 1.0})
+
+    assert middle.handoff_count == middle_handoffs_before
+    assert last.handoff_count == last_handoffs_before + 1
+
+
+def test_staged_model_last_stage_change_does_not_hand_particles_over() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
+    model.coerce_evaluated_once()
+
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
+
+    model.set({last.knob: 1.0})
+
+    assert middle.handoff_count == middle_handoffs_before
+    assert last.handoff_count == last_handoffs_before
+
+
+def test_staged_model_new_initial_particles_reach_later_stages_once() -> None:
+    first = HandoffCountingModel("first")
+    middle = HandoffCountingModel("middle")
+    last = HandoffCountingModel("last")
+    model = StagedModel([first, middle, last])
+    model.coerce_evaluated_once()
+
+    new_beam = make_test_particle_group(x_offset=7.5e-4)
+    model.initial_particles = new_beam
+
+    middle_handoffs_before = middle.handoff_count
+    last_handoffs_before = last.handoff_count
+
+    # The new beam reaches every stage on the next set, even a last-stage-only one
+    model.set({last.knob: 1.0})
+
+    assert np.allclose(last.initial_particles.x, new_beam.x)
+    assert middle.handoff_count == middle_handoffs_before + 1
+    assert last.handoff_count == last_handoffs_before + 1
+
+    model.set({last.knob: 2.0})
+
+    assert middle.handoff_count == middle_handoffs_before + 1
+    assert last.handoff_count == last_handoffs_before + 1
 
 
 class NoParticlesModel(LUMEModel):
