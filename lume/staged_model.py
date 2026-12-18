@@ -23,6 +23,27 @@ class InitialParticlesMixIn(ABC):
     @abstractmethod
     def initial_particles(self, val: ParticleGroup): ...
 
+    def set_with_initial_particles(
+        self, particles: ParticleGroup, values: dict[str, Any]
+    ) -> None:
+        """
+        Set new initial particles and variable values together.
+
+        The default assigns the particles and then sets the values. A model whose
+        `initial_particles` setter runs the simulation can override this to apply
+        both in a single run.
+
+        Parameters
+        ----------
+        particles: ParticleGroup
+            Initial particles for the model.
+        values: dict[str, Any]
+            Variable names and values to set on the model.
+        """
+        self.initial_particles = particles
+        if values:
+            self.set(values)
+
 
 class FinalParticlesMixIn(ABC):
     """
@@ -150,9 +171,10 @@ class StagedModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
 
             if i > 0 and upstream_changed:
                 previous_model = self.lume_model_instances[i - 1]
-                model.initial_particles = previous_model.final_particles
-
-            if model_values:
+                model.set_with_initial_particles(
+                    previous_model.final_particles, model_values
+                )
+            elif model_values:
                 model.set(model_values)
                 upstream_changed = True
 

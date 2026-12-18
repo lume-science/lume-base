@@ -541,6 +541,36 @@ def test_staged_model_new_initial_particles_reach_later_stages_once() -> None:
     assert last.handoff_count == last_handoffs_before + 1
 
 
+class CombinedHandoffModel(HandoffCountingModel):
+    """Stage that takes new particles and values in a single call."""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.combined_calls = []
+
+    def set_with_initial_particles(
+        self, particles: ParticleGroup, values: dict[str, Any]
+    ) -> None:
+        self.combined_calls.append(values)
+        self._particles = particles
+        self._state.update(values)
+
+
+def test_staged_model_hands_particles_and_values_together() -> None:
+    first = HandoffCountingModel("first")
+    last = CombinedHandoffModel("last")
+    model = StagedModel([first, last])
+    model.coerce_evaluated_once()
+
+    new_beam = make_test_particle_group(x_offset=7.5e-4)
+    first.initial_particles = new_beam
+    model.set({first.knob: 1.0, last.knob: 2.0})
+
+    assert last.combined_calls == [{last.knob: 2.0}]
+    assert np.allclose(last.initial_particles.x, new_beam.x)
+    assert last.get_value(last.knob) == 2.0
+
+
 class NoParticlesModel(LUMEModel):
     @property
     def supported_variables(self):
