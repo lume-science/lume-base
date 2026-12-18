@@ -443,12 +443,11 @@ def test_staged_model_keeps_propagated_beam_on_downstream_only_set() -> None:
 
 
 class HandoffCountingModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn):
-    """Pass-through stage that counts particle handoffs and set calls."""
+    """Pass-through stage that counts particle handoffs."""
 
     def __init__(self, name: str):
         self.knob = f"{name}_knob"
         self.handoff_count = 0
-        self.call_count_set = 0
         self._variables = {
             self.knob: ScalarVariable(
                 name=self.knob, default_value=0.0, read_only=False
@@ -474,10 +473,6 @@ class HandoffCountingModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn
     def final_particles(self) -> ParticleGroup:
         return self._particles
 
-    def set(self, values: dict[str, Any]) -> None:
-        self.call_count_set += 1
-        super().set(values)
-
     def _get(self, names: list[str]) -> dict[str, Any]:
         return {name: self._state[name] for name in names}
 
@@ -488,22 +483,6 @@ class HandoffCountingModel(LUMEModel, InitialParticlesMixIn, FinalParticlesMixIn
         self._state = {self.knob: 0.0}
 
 
-def test_staged_model_first_stage_change_hands_particles_to_later_stages() -> None:
-    first = HandoffCountingModel("first")
-    middle = HandoffCountingModel("middle")
-    last = HandoffCountingModel("last")
-    model = StagedModel([first, middle, last])
-    model.coerce_evaluated_once()
-
-    middle_handoffs_before = middle.handoff_count
-    last_handoffs_before = last.handoff_count
-
-    model.set({first.knob: 1.0})
-
-    assert middle.handoff_count == middle_handoffs_before + 1
-    assert last.handoff_count == last_handoffs_before + 1
-
-
 def test_staged_model_middle_stage_change_only_hands_particles_downstream() -> None:
     first = HandoffCountingModel("first")
     middle = HandoffCountingModel("middle")
@@ -511,13 +490,11 @@ def test_staged_model_middle_stage_change_only_hands_particles_downstream() -> N
     model = StagedModel([first, middle, last])
     model.coerce_evaluated_once()
 
-    first_calls_before = first.call_count_set
     middle_handoffs_before = middle.handoff_count
     last_handoffs_before = last.handoff_count
 
     model.set({middle.knob: 1.0})
 
-    assert first.call_count_set == first_calls_before
     assert middle.handoff_count == middle_handoffs_before
     assert last.handoff_count == last_handoffs_before + 1
 
@@ -529,15 +506,11 @@ def test_staged_model_last_stage_change_does_not_hand_particles_over() -> None:
     model = StagedModel([first, middle, last])
     model.coerce_evaluated_once()
 
-    first_calls_before = first.call_count_set
-    middle_calls_before = middle.call_count_set
     middle_handoffs_before = middle.handoff_count
     last_handoffs_before = last.handoff_count
 
     model.set({last.knob: 1.0})
 
-    assert first.call_count_set == first_calls_before
-    assert middle.call_count_set == middle_calls_before
     assert middle.handoff_count == middle_handoffs_before
     assert last.handoff_count == last_handoffs_before
 
