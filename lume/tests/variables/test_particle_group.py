@@ -58,3 +58,11 @@ class TestParticleGroupVariable:
         for invalid in [{}, None, "particle_group", []]:
             with pytest.raises(TypeError, match="Value must be of type ParticleGroup"):
                 var.validate_value(invalid)
+
+    def test_particle_group_importable_from_module(self):
+        """Test the module still exposes ParticleGroup."""
+        from lume.variables import particle_group
+
+        assert particle_group.ParticleGroup is ParticleGroup
+        with pytest.raises(AttributeError):
+            getattr(particle_group, "does_not_exist")
